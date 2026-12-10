@@ -6,12 +6,14 @@ reconciliation comes before categorisation; this file is how to work in it.
 ## Layout
 
 - `moneytrail/`: the package (`cli.py`, `llm.py`, `export.py`, parsers, reconciliation)
+- `moneytrail/ledger_push.py`: `push`, posting reconciled statements into
+  github.com/veer0608/ledger over its HTTP API
 - `moneytrail/certificate.py`: the certificate rendered as a PDF page, the one
   artefact that is meant to be forwarded to somebody
 - `moneytrail/parsers/words.py`: grid recovery for PDFs that draw no table
 - `moneytrail/web.py`: the hosted front-end's core, framework-free; `api.py` is
   the FastAPI layer and `static/index.html` the single page
-- `tests/`: 529 tests, run from the repo root
+- `tests/`: 554 tests, run from the repo root
 - `evals/`: `runner.py` and `questions.yaml` (the golden set), plus saved run JSON
 - `statements/`: sample inputs
 - `scripts/`: fixture builders
@@ -23,7 +25,7 @@ Run from the repo root. Python 3.11.
 
 ```bash
 pip install -e ".[dev]"     # pytest + pdfplumber + openpyxl + reportlab + pyyaml
-python -m pytest -q         # 529 tests
+python -m pytest -q         # 554 tests
 moneytrail --help           # console script, defined in pyproject.toml
 python -m moneytrail.api    # the hosted front-end on :8000, needs the web extra
 ```
@@ -55,7 +57,10 @@ this project reads well.
   product will say so. Do not reorder this.
 - **Statements never leave the machine** in the CLI, absolutely. No telemetry, no
   upload, no default that sends a statement anywhere. A model is only called when
-  explicitly asked. The hosted front-end is the one deliberate exception and makes
+  explicitly asked, and `push` only sends to a ledger URL typed on the command
+  line that run: no environment variable or config file may supply it, because
+  either would be a default that sends statements somewhere. Plain http is
+  refused anywhere but this machine. The hosted front-end is the one deliberate exception and makes
   the weaker promise it can actually keep: the bytes live inside a single request,
   in a `TemporaryDirectory` removed before the response is written, and there is no
   database, no logging of content, and no second request that could see them. Do
