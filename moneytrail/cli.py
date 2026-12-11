@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import sys
 import webbrowser
 from pathlib import Path
 
 from .export import certify, render_certificates, write as write_export
 from .insights import by_category, roll_up
+from .ledger_push import KEY_ENV, Ledger, PushFailed, PushRefused, push
 from .linking import find_transfers, link_card_repayments, summarise_spend
 from .models import CardStatement, Statement
 from .money import format_paise
@@ -171,6 +173,35 @@ def main(argv: list[str] | None = None) -> int:
     report.add_argument(
         "--open", action="store_true", dest="open_it", help="open it when done"
     )
+    push_command = subcommands.add_parser(
+        "push",
+        parents=[common],
+        help=(
+            "post reconciled statements into a double-entry ledger "
+            "(github.com/veer0608/ledger), one transfer per row. Sends the "
+            "statement to the URL you give, and only then"
+        ),
+    )
+    push_command.add_argument(
+        "--ledger-url",
+        required=True,
+        help=(
+            "the ledger's base URL. Required every time, never read from a "
+            "setting, so nothing sends a statement anywhere unless you say so. "
+            "Plain http only to this machine"
+        ),
+    )
+    push_command.add_argument(
+        "--account", type=int, required=True,
+        help="the ledger account that is this bank account",
+    )
+    push_command.add_argument(
+        "--suspense", type=int, required=True,
+        help=(
+            "the ledger account the other side of each row is posted to, for the "
+            "accountant to reclassify; one the ledger owner made able to go negative"
+        ),
+    )
     subcommands.add_parser(
         "spend",
         parents=[common],
@@ -194,6 +225,15 @@ def main(argv: list[str] | None = None) -> int:
             out=args.out,
             certificate=args.certificate,
             bank_ledger=args.bank_ledger,
+        )
+    if args.command == "push":
+        return _push(
+            args.paths,
+            args.password,
+            prompt=prompt,
+            url=args.ledger_url,
+            account=args.account,
+            suspense=args.suspense,
         )
     if args.command == "merchants":
         return _merchants(
@@ -318,6 +358,57 @@ def _load_all(
         else:
             statements.append(statement)
     return statements, failures
+
+
+def _push(
+    paths: list[Path],
+    password: str | None = None,
+    *,
+    prompt: bool = True,
+    url: str,
+    account: int,
+    suspense: int,
+) -> int:
+    """Post each statement, oldest first, and stop at the first that will not go in.
+
+    Order matters because each statement must open where the last one closed.
+    The API key comes from the environment, never the command line, so it
+    stays out of shell history.
+    """
+    try:
+        ledger = Ledger(url, os.environ.get(KEY_ENV, ""))
+    except PushRefused as error:
+        print(error)
+        return 2
+    statements, failures = _load_all(paths, password, prompt=prompt)
+    if statements is None:
+        return 2
+    banks = [s for s in statements if not isinstance(s, CardStatement)]
+    for card in (s for s in statements if isinstance(s, CardStatement)):
+        print(f"{card.source}\n  SKIPPED -- card statements are not pushed yet\n")
+    if not banks:
+        return 1
+    banks.sort(key=lambda s: (s.period_start is None, s.period_start or s.transactions[0].date))
+
+    for statement in banks:
+        print(statement.source)
+        try:
+            result = push(statement, ledger, account_id=account, suspense_id=suspense)
+        except PushRefused as error:
+            print(f"  NOT PUSHED -- {error}")
+            return 1
+        except PushFailed as error:
+            print(f"  STOPPED -- {error}")
+            return 1
+        if result.opening_posted:
+            print(f"  opening balance {format_paise(statement.opening_balance)} posted first")
+        print(f"  {result.posted} row(s) posted, {result.replayed} already in the ledger")
+        for note in result.notes:
+            print(f"  caveat: {note}")
+        print(f"  ledger account {account} now holds {format_paise(result.ledger_balance)}, "
+              f"the statement's closing balance: the two agree")
+        print()
+    return 1 if failures else 0
 
 
 def _export(

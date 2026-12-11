@@ -89,6 +89,7 @@ python -m moneytrail check path/to/a/folder
 python -m moneytrail check statements/ --certificate certificate.pdf
 
 python -m moneytrail export statements/ --out ledger.xlsx
+python -m moneytrail push statements/ --ledger-url https://ledger.example.com --account 13 --suspense 12
 
 python -m moneytrail merchants statements/
 python -m moneytrail review statements/
@@ -380,6 +381,54 @@ what actually stop a broken parse reaching somebody's books.
 **Not yet imported into a real Tally company.** It follows Tally's documented
 import schema and the tests check every voucher balances, but until a first
 import has been done, do it on a copy of the company.
+
+### Into a ledger
+
+```bash
+export MONEYTRAIL_LEDGER_KEY=...   # the key, from the environment, never the command line
+python -m moneytrail push statements/ --ledger-url https://ledger.example.com --account 13 --suspense 12
+```
+
+A spreadsheet or a Tally file is where a statement ends up when a person
+keeps the books. `push` sends it to [ledger](https://github.com/veer0608/ledger)
+instead: a double-entry ledger on Postgres with API keys and idempotent
+transfers, where the books are kept by a database that refuses to let them
+not balance. moneytrail proves the statement adds up; the ledger keeps it.
+
+- **Nothing goes in unless the statement reconciles.** The same gate that
+  stamps the certificate lets rows into the books.
+- **Each row is one transfer**, between the bank account and a suspense
+  account, the shape of the Tally export: reclassifying suspense is the
+  accountant's judgement.
+- **Pushing again moves nothing.** Every row's idempotency key is built from
+  the row itself, so a re-push replays.
+- **Statements must chain.** The ledger account has to be new (an opening
+  balance is posted first) or hold the balance after some leading run of
+  this statement's rows, and its latest entries have to be those rows. That
+  allows the next statement, a re-push, a push that stopped part-way, and a
+  download that overlaps the last one, and refuses a gap before posting a
+  thing.
+- **The two systems have to agree.** Afterwards the ledger's balance must be
+  the closing balance the bank printed, or the push says so.
+
+Run against the real ledger with the April HDFC fixture: an opening balance
+of ₹45,231.60 and seven rows posted, the ledger's own running balance equal to
+the bank's on every row, ₹96,170.60 at the end. Pushed again, seven rows
+replayed and nothing moved. An ICICI statement that does not follow on was
+refused, and the dropped-row fixture was refused at the reconciliation gate.
+
+Two choices that look wrong and are not. The bank reference (UTR) goes into
+the memo, not the ledger's reference field: when both sides of one payment
+are imported, both statements carry it, and the ledger's
+one-posting-per-reference rule would refuse the second, correct posting. And
+the statement's date goes into the memo too, because the ledger stamps a
+posting with when it was made and does not back-date.
+
+This is the second place a statement leaves the machine, after
+`ask --model`, under the same rule: only when asked. The URL is required on
+the command line every time and never read from a setting; plain http is
+refused anywhere but this machine. The hosted converter never pushes. Card
+statements are not pushed yet.
 
 ### The certificate as a page
 
